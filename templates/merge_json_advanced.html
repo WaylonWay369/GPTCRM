@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta charset="UTF-8">
+<title>Merge Households by ID</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<style>
+table { border-collapse: collapse; width: 100%; margin-top:10px;}
+th, td { border: 1px solid #ccc; padding: 6px; text-align:left;}
+tr:nth-child(even){background:#f2f2f2;}
+#report table { width: 100%; margin-top:10px; border-collapse: collapse;}
+#report th, #report td { border: 1px solid #ccc; padding: 4px;}
+</style>
+</head>
+<body>
+
+<h2>Merge Households by ID</h2>
+<a href="{{ url_for('index') }}">← Home</a><br><br>
+<button onclick="mergeHouseholds()">Merge JSON</button>
+
+<h3>Merge Report</h3>
+<div id="report"></div>
+
+<button id="saveBtn" style="display:none;" onclick="saveJSON()">Save Merged JSON</button>
+
+<script>
+let households = [];
+let mergedHouseholds = [];
+
+// Load households from backend
+async function loadHouseholds(){
+  const res = await fetch("/api/households");
+  households = await res.json();
+}
+
+async function mergeHouseholds(){
+  await loadHouseholds();
+  if(!households.length){ alert("No households to merge."); return; }
+
+  const householdMap = {};
+  const mergeReport = [];
+
+  households.forEach(h=>{
+    const id = h.household_id;
+    if(!householdMap[id]){
+      householdMap[id] = {
+        household_id: id,
+        phone: h.phone ? [h.phone] : [],
+        members: h.members ? [...h.members] : [],
+        notes: h.notes ? [...h.notes] : []
+      };
+    } else {
+      householdMap[id].members = Array.from(new Set(householdMap[id].members.concat(h.members||[])));
+      if(h.phone && !householdMap[id].phone.includes(h.phone)) householdMap[id].phone.push(h.phone);
+      if(h.notes && h.notes.length) householdMap[id].notes = householdMap[id].notes.concat(h.notes);
+      mergeReport.push(id);
+    }
+  });
+
+  // Normalize phone: only keep first
+  Object.values(householdMap).forEach(h=>{
+    if(h.phone.length>1) h.phone = [h.phone[0]];
+  });
+
+  mergedHouseholds = Object.values(householdMap);
+  generateReport(mergeReport);
+}
+
+function generateReport(mergedIds){
+  let reportHTML = `<p>Total households after merge: ${mergedHouseholds.length}</p>`;
+  reportHTML += `<p>Total households merged: ${mergedIds.length}</p>`;
+  if(mergedIds.length){
+    const counts = {};
+    mergedIds.forEach(id => counts[id] = (counts[id]||0)+1);
+    reportHTML += `<table><tr><th>Household ID</th><th>Number of merges</th></tr>`;
+    Object.entries(counts).forEach(([id,count])=>{
+      reportHTML += `<tr><td>${id}</td><td>${count}</td></tr>`;
+    });
+    reportHTML += `</table>`;
+  } else {
+    reportHTML += `<p>No households were merged.</p>`;
+  }
+
+  document.getElementById("report").innerHTML = reportHTML;
+  document.getElementById("saveBtn").style.display = "inline-block";
+}
+
+function saveJSON(){
+  if(!mergedHouseholds.length) return;
+  fetch("/api/households", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(mergedHouseholds)
+  }).then(res=>res.json())
+    .then(data=>alert(`Merged JSON saved! Total households: ${data.count}`));
+}
+</script>
+</body>
+</html>

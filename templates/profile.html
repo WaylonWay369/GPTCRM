@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Household Profile</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<style>
+#notesList div { border-bottom:1px solid #ccc; padding:4px; }
+button { margin:5px; }
+textarea { width: 100%; }
+body { font-family: Arial, sans-serif; padding:20px; }
+</style>
+</head>
+<body>
+
+<h2>Household Profile</h2>
+
+<button onclick="window.location='/viewer'">← Back to Viewer</button>
+
+<div id="profileContainer" style="display:none">
+  <div id="householdInfo"></div>
+  <button onclick="prevHousehold()">Previous</button>
+  <button onclick="nextHousehold()">Next</button>
+
+  <h3>Notes</h3>
+  <div id="notesList" style="max-height:200px; overflow:auto;"></div>
+  <textarea id="noteText" rows="4" placeholder="Type notes here..."></textarea><br>
+</div>
+
+<script>
+let households = [];
+let currentIndex = 0;
+let currentHousehold = null;
+
+// Load households from server
+async function loadHouseholds(){
+  try {
+    const res = await fetch("/api/households");
+    households = await res.json();
+    households.forEach(h => { if(!h.notes) h.notes=[]; });
+
+    // Determine initial index from URL
+    const params = new URLSearchParams(window.location.search);
+    currentIndex = parseInt(params.get("index")) || 0;
+    if(currentIndex < 0 || currentIndex >= households.length) currentIndex = 0;
+
+    openHousehold(currentIndex);
+  } catch(err){
+    alert("Failed to load households: " + err);
+  }
+}
+
+// Open household profile
+function openHousehold(index){
+  if(households.length===0) return;
+  currentIndex = index;
+  currentHousehold = households[currentIndex];
+  if(!currentHousehold.notes) currentHousehold.notes = [];
+  document.getElementById("profileContainer").style.display = "block";
+  renderProfile();
+}
+
+// Render profile info
+function renderProfile(){
+  document.getElementById("householdInfo").innerHTML = `
+    <p><strong>Household ID:</strong> ${currentHousehold.household_id}</p>
+    <p><strong>Phone:</strong> ${currentHousehold.phone ?? 'N/A'}</p>
+    <p><strong>Members:</strong> ${currentHousehold.members.join(', ')}</p>
+    ${currentHousehold.phone ? `<button onclick="callGoogleVoice('${currentHousehold.phone}')">Call via Google Voice</button>` : ''}
+  `;
+  const lastNoteText = currentHousehold.notes.length ? currentHousehold.notes[currentHousehold.notes.length-1].text : "";
+  document.getElementById("noteText").value = lastNoteText;
+  renderNotes();
+}
+
+// Render all notes
+function renderNotes(){
+  const list = document.getElementById("notesList");
+  if(!currentHousehold.notes.length){
+    list.innerHTML = "No notes yet.";
+    return;
+  }
+  list.innerHTML = currentHousehold.notes
+    .map(n=>`<div><strong>${n.timestamp}</strong>: ${n.text}</div>`).join('');
+}
+
+// Update notes live with debounce
+document.getElementById("noteText").addEventListener("input", debounce(async ()=>{
+  const text = document.getElementById("noteText").value.trim();
+  const timestamp = new Date().toLocaleString();
+
+  if(currentHousehold.notes.length && currentHousehold.notes[currentHousehold.notes.length-1].text !== text){
+    currentHousehold.notes[currentHousehold.notes.length-1] = {text, timestamp};
+  } else if(!currentHousehold.notes.length && text){
+    currentHousehold.notes.push({text, timestamp});
+  }
+
+  renderNotes();
+
+  // Sync to server
+  try {
+    await fetch(`/api/households/${currentHousehold.household_id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(currentHousehold)
+    });
+  } catch(err){
+    console.error("Failed to sync note:", err);
+  }
+
+}, 300));
+
+// Navigate
+function prevHousehold(){ 
+  if(households.length===0) return;
+  openHousehold((currentIndex-1+households.length)%households.length);
+}
+function nextHousehold(){ 
+  if(households.length===0) return;
+  openHousehold((currentIndex+1)%households.length);
+}
+
+// Call via Google Voice
+let gvWindow = null; // global variable to keep the Google Voice tab
+function callGoogleVoice(phone){
+  if(!phone) return;
+  const digits = phone.replace(/\D/g,'');
+  const formatted = digits.length===10? '+1'+digits : '+'+digits;
+  const url = `https://voice.google.com/u/0/calls?a=nc,%2B${formatted}`;
+
+  if(!gvWindow || gvWindow.closed){
+    gvWindow = window.open(url, "GoogleVoiceTab");
+  } else {
+    gvWindow.location.href = url;
+    gvWindow.focus();
+  }
+}
+
+// Debounce helper
+function debounce(fn, delay){
+  let timer;
+  return function(...args){
+    clearTimeout(timer);
+    timer = setTimeout(()=> fn.apply(this,args), delay);
+  }
+}
+
+// Initial load
+loadHouseholds();
+</script>
+</body>
+</html>

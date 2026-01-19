@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Household Viewer</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<style>
+body { font-family: Arial, sans-serif; padding:20px; }
+table { border-collapse: collapse; width: 100%; margin-top:10px;}
+th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+tr:hover { background-color: #f0f0f0; }
+textarea { width: 100%; }
+input[type="text"] { width: 300px; padding:5px; margin-bottom:10px; }
+button { margin:2px; }
+</style>
+</head>
+<body>
+
+<h2>Household Viewer</h2>
+
+<input type="text" id="search" placeholder="Search by name, phone, household ID" oninput="render()">
+
+<table>
+  <thead>
+    <tr>
+      <th>Household ID</th>
+      <th>Phone</th>
+      <th>Members</th>
+      <th>Last Note</th>
+      <th>Quick Note</th>
+      <th>Profile</th>
+    </tr>
+  </thead>
+  <tbody id="tableBody"></tbody>
+</table>
+
+<button onclick="saveJSON()">Save JSON (Download)</button>
+
+<script>
+let households = [];
+const tableBody = document.getElementById("tableBody");
+
+// -------------------
+// Load households from server
+// -------------------
+async function loadHouseholds(){
+  try {
+    const res = await fetch("/api/households");
+    households = await res.json();
+    households.forEach(h => { if(!h.notes) h.notes = []; });
+    render();
+  } catch(err){
+    alert("Failed to load households: " + err);
+  }
+}
+
+// -------------------
+// Render table with search
+// -------------------
+function render() {
+  const search = document.getElementById("search").value.toLowerCase();
+  tableBody.innerHTML = "";
+
+  const filtered = households
+    .map((h, index) => ({h, index}))
+    .filter(({h}) =>
+      h.household_id.toLowerCase().includes(search) ||
+      (h.phone && h.phone.includes(search)) ||
+      h.members.some(m => m.toLowerCase().includes(search)) ||
+      h.notes.some(n => n.text.toLowerCase().includes(search)) // <-- search notes
+    );
+
+  filtered.forEach(({h, index}) => {
+    const lastNote = h.notes.length ? h.notes[h.notes.length-1].timestamp : '';
+    const lastText = h.notes.length ? h.notes[h.notes.length-1].text : '';
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td>${h.household_id}</td>
+      <td>${h.phone ?? ''}</td>
+      <td>${h.members.join(", ")}</td>
+      <td>${lastNote}</td>
+      <td><textarea rows="1" placeholder="Add note...">${lastText}</textarea></td>
+      <td><button class="profileBtn">Open Profile</button></td>
+    `;
+    tableBody.appendChild(row);
+
+    // Quick note editing (live save)
+    const textarea = row.querySelector("textarea");
+    textarea.addEventListener("input", debounce(async () => {
+      const text = textarea.value.trim();
+      const timestamp = new Date().toLocaleString();
+      if(!h.notes) h.notes = [];
+
+      if(h.notes.length && h.notes[h.notes.length-1].text !== text){
+        h.notes[h.notes.length-1] = {text, timestamp};
+      } else if(!h.notes.length && text){
+        h.notes.push({text, timestamp});
+      }
+
+      row.cells[3].textContent = h.notes.length ? h.notes[h.notes.length-1].timestamp : '';
+
+      try {
+        await fetch(`/api/households/${h.household_id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(h)
+        });
+      } catch(err){
+        console.error("Failed to sync note:", err);
+      }
+    }, 300));
+
+    // Profile button
+    const profileBtn = row.querySelector(".profileBtn");
+    profileBtn.addEventListener("click", () => {
+      window.open(`/profile?index=${index}`, "_blank");
+    });
+  });
+}
+
+
+// -------------------
+// Save JSON locally
+// -------------------
+function saveJSON(){
+  if(households.length===0) return;
+  const blob = new Blob([JSON.stringify(households,null,2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "households_updated.json";
+  a.click();
+}
+
+// -------------------
+// Debounce helper
+// -------------------
+function debounce(fn, delay){
+  let timer;
+  return function(...args){
+    clearTimeout(timer);
+    timer = setTimeout(()=> fn.apply(this,args), delay);
+  }
+}
+
+// -------------------
+// Initial load
+// -------------------
+loadHouseholds();
+</script>
+</body>
+</html>
